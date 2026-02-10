@@ -24,16 +24,16 @@ static const float kRelTol = 1e-2f;
 static const float kAbsTol = 1e-6f;
 
 /** 和損失 L = sum over pixels (R+G+B) */
-static float sum_loss(const std::vector<FramePixel>& frame)
+static float sum_loss(const std::vector<FramePixel> &frame)
 {
   float L = 0.f;
-  for (const auto& p : frame)
+  for (const auto &p : frame)
     L += p.color[0] + p.color[1] + p.color[2];
   return L;
 }
 
 /** 数値勾配（中心差分）と解析的勾配の最大相対誤差・絶対誤差をチェック（T-grad 合格基準） */
-static void check_gradient_component(float grad_ana, float grad_num, float& max_rel_err, float& max_abs_err)
+static void check_gradient_component(float grad_ana, float grad_num, float &max_rel_err, float &max_abs_err)
 {
   float abs_err = std::fabs(grad_ana - grad_num);
   if (abs_err > max_abs_err)

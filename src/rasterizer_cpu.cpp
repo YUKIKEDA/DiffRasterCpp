@@ -35,9 +35,9 @@ namespace diffrast
       std::span<FramePixel> out_frame)
   {
     // width×height と各バッファ長の最小値でループし、範囲外アクセスを防ぐ
-    const size_t n = std::min({ static_cast<size_t>(width) * static_cast<size_t>(height),
-                                out_geometry.size(),
-                                out_frame.size() });
+    const size_t n = std::min({static_cast<size_t>(width) * static_cast<size_t>(height),
+                               out_geometry.size(),
+                               out_frame.size()});
     for (size_t i = 0; i < n; ++i)
     {
       out_geometry[i].u = 0.f;

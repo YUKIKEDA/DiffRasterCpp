@@ -21,7 +21,7 @@ namespace diffrast_test
   }
 
   /** minimal: 頂点 3、三角形 1、画面中央付近に収まる単一三角形 */
-  inline void make_minimal(std::vector<Vertex>& vertices, std::vector<uint32_t>& indices)
+  inline void make_minimal(std::vector<Vertex> &vertices, std::vector<uint32_t> &indices)
   {
     vertices.resize(3);
     vertices[0].position[0] = -0.2f;
@@ -64,7 +64,7 @@ namespace diffrast_test
   }
 
   /** two_triangles: 頂点 6、三角形 2。手前・奥で深度が異なる（奥: z=0.8, 手前: z=0.3） */
-  inline void make_two_triangles(std::vector<Vertex>& vertices, std::vector<uint32_t>& indices)
+  inline void make_two_triangles(std::vector<Vertex> &vertices, std::vector<uint32_t> &indices)
   {
     vertices.resize(6);
     // 奥の三角形（赤寄り）
