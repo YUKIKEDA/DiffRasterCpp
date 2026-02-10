@@ -16,13 +16,22 @@ namespace diffrast
 
   struct RasterizerD3D12;
 
+  /** @brief 不透明型の破棄を .cpp 側で行うためのカスタム Deleter（不完全型の unique_ptr 用） */
+  struct RasterizerD3D12Deleter
+  {
+    void operator()(RasterizerD3D12 *p) const;
+  };
+
+  /** @brief D3D12 ラスタライザの所有権。破棄時に Deleter が .cpp で定義されるためヘッダのみで安全。 */
+  using RasterizerD3D12UniquePtr = std::unique_ptr<RasterizerD3D12, RasterizerD3D12Deleter>;
+
   /**
    * @brief D3D12 ラスタライザを生成する
    * @param width フレーム幅（ピクセル）
    * @param height フレーム高さ（ピクセル）
    * @return 所有権を持つ unique_ptr。不要になったらスコープを抜けるか reset する
    */
-  std::unique_ptr<RasterizerD3D12> rasterizer_d3d12_create(int width, int height);
+  RasterizerD3D12UniquePtr rasterizer_d3d12_create(int width, int height);
 
   /**
    * @brief D3D12 ラスタライザのフォワードパス

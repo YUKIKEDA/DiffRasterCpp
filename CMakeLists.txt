@@ -6,25 +6,34 @@ set(CMAKE_CXX_STANDARD 20)
 find_package(Eigen3 CONFIG REQUIRED)
 find_package(directx-dxc CONFIG REQUIRED)
 
-add_executable(DiffRasterCpp
-  src/main.cpp
+# ライブラリ: メインアプリとテストの両方でリンク
+add_library(DiffRasterCppLib STATIC
   src/math_util.cpp
   src/rasterizer_cpu.cpp
   src/rasterizer_d3d12.cpp
 )
-target_include_directories(DiffRasterCpp PRIVATE
-  ${CMAKE_SOURCE_DIR}/include
-)
+target_include_directories(DiffRasterCppLib PUBLIC ${CMAKE_SOURCE_DIR}/include)
+target_link_libraries(DiffRasterCppLib PUBLIC Eigen3::Eigen)
+if(WIN32)
+  target_link_libraries(DiffRasterCppLib PUBLIC d3d12 dxgi)
+endif()
+if(MSVC)
+  target_compile_options(DiffRasterCppLib PRIVATE /utf-8 /EHsc)
+endif()
+
+add_executable(DiffRasterCpp src/main.cpp)
+target_include_directories(DiffRasterCpp PRIVATE ${CMAKE_SOURCE_DIR}/include)
 target_link_libraries(DiffRasterCpp PRIVATE
-  Eigen3::Eigen
+  DiffRasterCppLib
   Microsoft::DirectXShaderCompiler
 )
 if(MSVC)
   target_compile_options(DiffRasterCpp PRIVATE /utf-8 /EHsc)
 endif()
-if(WIN32)
-  target_link_libraries(DiffRasterCpp PRIVATE d3d12 dxgi)
-endif()
+
+# テスト（第25章）
+enable_testing()
+add_subdirectory(tests)
 
 # HLSL → DXIL のオフラインコンパイル（第24章 24.5.2）
 if(DEFINED DIRECTX_DXC_TOOL)

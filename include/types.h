@@ -38,10 +38,10 @@ namespace diffrast
    */
   struct GeometryPixel
   {
-    float u;          //< 重心座標 u
-    float v;          //< 重心座標 v
-    float depth;      //< 深度
-    uint32_t tri_id;  //< 三角形 ID
+    float u;         //< 重心座標 u
+    float v;         //< 重心座標 v
+    float depth;     //< 深度
+    uint32_t tri_id; //< 三角形 ID
   };
 
   /**
@@ -51,8 +51,8 @@ namespace diffrast
    */
   struct FramePixel
   {
-    float color[3];  //< 色 (R, G, B)
-    float alpha;     //< アルファ値
+    float color[3]; //< 色 (R, G, B)
+    float alpha;    //< アルファ値
   };
 
   /**
@@ -63,14 +63,14 @@ namespace diffrast
    */
   struct VertexGrad
   {
-    float d_position[3];  //< 位置の勾配
-    float _pad1;          //< 16 バイトアライン用パディング
-    float d_color[3];     //< 色の勾配
-    float _pad2;          //< 16 バイトアライン用パディング
-    float d_uv[2];        //< テクスチャ座標の勾配
-    float _pad3[2];       //< 16 バイトアライン用パディング
-    float d_normal[3];    //< 法線の勾配
-    float _pad4;          //< 16 バイトアライン用パディング
+    float d_position[3]; //< 位置の勾配
+    float _pad1;         //< 16 バイトアライン用パディング
+    float d_color[3];    //< 色の勾配
+    float _pad2;         //< 16 バイトアライン用パディング
+    float d_uv[2];       //< テクスチャ座標の勾配
+    float _pad3[2];      //< 16 バイトアライン用パディング
+    float d_normal[3];   //< 法線の勾配
+    float _pad4;         //< 16 バイトアライン用パディング
   };
 
   /** @brief ジオメトリバッファ。GeometryPixel の配列（ラスタライズ中間結果）を指す。 */

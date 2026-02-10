@@ -43,6 +43,11 @@ namespace diffrast
 #endif
   }
 
+  void RasterizerD3D12Deleter::operator()(RasterizerD3D12 *p) const
+  {
+    delete p;
+  }
+
   /**
    * @brief D3D12 ラスタライザを生成する（実装）
    *
@@ -52,9 +57,9 @@ namespace diffrast
    * @param height フレーム高さ（ピクセル）
    * @return 所有権を持つ unique_ptr。スコープを抜けるか reset で解放される
    */
-  std::unique_ptr<RasterizerD3D12> rasterizer_d3d12_create(int width, int height)
+  RasterizerD3D12UniquePtr rasterizer_d3d12_create(int width, int height)
   {
-    auto r = std::make_unique<RasterizerD3D12>();
+    auto r = RasterizerD3D12UniquePtr(new RasterizerD3D12());
     r->width = width;
     r->height = height;
 #if defined(_WIN32) || defined(_WIN64)

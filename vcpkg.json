@@ -1,6 +1,7 @@
 {
   "dependencies": [
+    "directx-dxc",
     "eigen3",
-    "directx-dxc"
+    "gtest"
   ]
 }
