@@ -1,2 +1,8 @@
 # Build files
 out/
+
+# venv
+.venv/
+
+# Python
+__pycache__/

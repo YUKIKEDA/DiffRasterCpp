@@ -14,7 +14,7 @@ Part IX のフルスクラッチ実装のうち、**GPU 側** を DirectX 12 の
 2. **コマンドキュー**: `ID3D12Device::CreateCommandQueue` で `D3D12_COMMAND_LIST_TYPE_DIRECT` のキューを作成する。コンピュートのみでも DIRECT でよい。
 3. **コマンドアロケータとコマンドリスト**: `CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT)` と `CreateCommandList(..., D3D12_COMMAND_LIST_TYPE_DIRECT)` で、フレームごとに記録・実行・リセットするコマンドリストを用意する。
 4. **ルートシグネチャ**: 第 22 章 22.4.3 のデスクリプタテーブル（CBV/SRV/UAV を 1 テーブルで参照）を定義する。`D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE` で、デスクリプタの範囲（レジスタ b0～, t0～, u0～）を指定する。ラスタライズ用と勾配用で **2 種類のルートシグネチャ** を用意するか、同じレジスタレイアウトで 1 本にまとめる。
-5. **デスクリプタヒープ**: `D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV` で、ラスタライズ用に CBV×1 + SRV×2 + UAV×2、勾配用に CBV×1 + SRV×4 + UAV×1 を並べたヒープを `CreateDescriptorHeap` で作成する。各バッファに対して `CreateShaderResourceView` / `CreateUnorderedAccessView` / `CreateConstantBufferView` でデスクリプタを書き込む。
+5. **デスクリプタヒープ**: `D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV` で、ラスタライズ用に CBV×1 + SRV×2 + UAV×2、勾配用に **CBV×1 + SRV×5 + UAV×1**（t0～t4：頂点・三角形・幾何・フレームバッファ・dL_d_frame）を並べたヒープを `CreateDescriptorHeap` で作成する。各バッファに対して `CreateShaderResourceView` / `CreateUnorderedAccessView` / `CreateConstantBufferView` でデスクリプタを書き込む。
 6. **パイプラインステートオブジェクト（PSO）**: コンピュートシェーダーのバイナリ（DXIL）を `CreateComputePipelineState` に渡し、**ラスタライズ用 PSO** と **勾配用 PSO** の 2 つを作成する。シェーダーは 24.5 で DXC によりビルド時にコンパイルする。
 
 ### 24.1.2 バッファの作成（ヒープとリソース）
@@ -33,8 +33,8 @@ Part IX のフルスクラッチ実装のうち、**GPU 側** を DirectX 12 の
 
 1. 頂点・三角形・定数を UPLOAD に `Map` で書き、`Unmap`。
 2. `Reset` でコマンドリストをリセットし、`SetPipelineState(ラスタライズ PSO)`、`SetComputeRootSignature`、`SetDescriptorHeaps`、`SetComputeRootDescriptorTable` でデスクリプタをバインドする。
-3. 幾何・フレーム・深度バッファを UAV として書き込むため、リソースステートを UAV にしておく。`Dispatch(グループ数X, グループ数Y, 1)` でラスタライズコンピュートを実行する。
-4. 必要なら「幾何・フレームを SRV で読む」ためにリソースバリア（UAV → SRV）を入れ、補間用の別ディスパッチを行う（ラスタライズと補間を 1 パスにまとめる場合は不要）。
+3. 幾何・フレーム・深度バッファを UAV として書き込むため、リソースステートを UAV にしておく。`Dispatch(グループ数X, グループ数Y, 1)` で **ラスタライズ＋補間** のコンピュートを **1 回** 実行する（同一シェーダー内で深度テストに勝ったピクセルについて補間まで行う。第 22 章 22.4.5）。
+4. 逆方向を行う場合は、幾何・フレームバッファを SRV で読むためにリソースバリア（UAV → SRV）を入れ、勾配用 PSO でディスパッチする。
 5. `Close` して `ExecuteCommandLists`。フェンスを `Signal` し、ホストで `Wait` してから結果を読み戻すか、次のフレームに進む。
 
 ---
@@ -55,7 +55,7 @@ Part IX のフルスクラッチ実装のうち、**GPU 側** を DirectX 12 の
 - **三角形並列**: 1 スレッド（または 1 グループ）が 1 三角形を担当する。その三角形の AABB 内のピクセルをループで走査し、エッジ関数で内外判定・重心座標・深度を計算して UAV に書き込む。複数三角形が同一ピクセルに書く場合は **深度バッファ** でアトミックに「手前」を残す（24.3）。実装が直感的で、第 23 章の CPU 実装と対応しやすい。
 - **ピクセル並列**: 1 スレッドが 1 ピクセルを担当する。そのピクセルを覆盖する三角形を「全三角形を走査」して探すか、階層構造で検索する。全三角形走査は計算量が大きいため、三角形並列の方が一般的である。
 
-本教材では **ラスタライズは三角形並列** とする。`Dispatch` のグループ数は「三角形数」をグループサイズで割った値とする（例: 1 グループ 64 スレッドなら、`(num_triangles + 63) / 64` グループ）。
+本教材では **ラスタライズは三角形並列** とする。`Dispatch` のグループ数は「三角形数」をグループサイズで割った値とする（例: 1 グループ 64 スレッドなら、`(num_triangles + 63) / 64` グループ）。**順方向では同一カーネル内で**、深度テストに勝ったピクセルについて **属性補間**（$1/w$ 補間で色などを計算）まで行い、幾何バッファとフレームバッファの両方を書き込む（1 ディスパッチで完結。第 22 章 22.4.5）。
 
 **勾配** では、1 ピクセルが 1 つの「見えている三角形」に寄与し、その三角形の 3 頂点に勾配を流す。したがって **勾配パスはピクセル並列** が自然である。各スレッドが 1 ピクセルを担当し、幾何バッファから `tri_id`, `u`, `v` を読み、勾配式を計算して頂点勾配バッファに **加算** する。複数ピクセルが同一頂点に加算するため、頂点勾配の書き込みには **アトミック加算** またはリダクションが必要になる（24.4）。
 
@@ -121,19 +121,19 @@ void main(uint3 gtid : SV_GroupThreadID, uint3 dtid : SV_DispatchThreadID) {
 第 22 章 22.4.3 の勾配 PSO のとおり。
 
 - **b0**: 定数バッファ（同様）。
-- **t0**: 頂点 SRV、**t1**: 三角形 SRV、**t2**: 幾何バッファ SRV、**t3**: フレームバッファ SRV（勾配入力 `dL_d_frame` を別バッファで渡すなら、それを t3 にバインドする）。
+- **t0**: 頂点 SRV、**t1**: 三角形 SRV、**t2**: 幾何バッファ SRV、**t3**: **フレームバッファ（順方向出力）の SRV**（補間の逆伝播で補間された色 A を参照する）、**t4**: **勾配入力 dL_d_frame の SRV**。
 - **u0**: 勾配バッファ（RWStructuredBuffer&lt;VertexGrad&gt;）。ここに頂点ごとの勾配を **加算** する。
 
-`dL_d_frame` はフレームバッファと同じレイアウト（第 22 章 22.3.6）で、ピクセル $(i,j)$ の勾配が連続 4 float（R,G,B,alpha）で格納されているものとする。
+補間の逆伝播（第 6 章 6.6.3）では補間色 A と ∂L/∂A（dL_d_frame）の両方が必要であるため、t3 にフレームバッファ、t4 に dL_d_frame を **別スロット** でバインドする。順方向の出力をそのまま読むことで式の一貫性と保守性を保つ（第 22 章 22.4.5）。`dL_d_frame` はフレームバッファと同じレイアウト（第 22 章 22.3.6）で、ピクセル $(i,j)$ の勾配が連続 4 float（R,G,B,alpha）で格納されているものとする。
 
 ### 24.4.2 ピクセル並列での勾配計算
 
 各スレッドが 1 ピクセルを担当する。`Dispatch` のスレッド数は `width * height` とする（例: `numthreads(8,8,1)` でグループ数は `(width+7)/8`, `(height+7)/8`）。
 
-1. ピクセル線形インデックスから `(i, j)` を復元し、幾何バッファから `tri_id`, `u`, `v` を読む。`tri_id == 0` なら背景のためスキップ。
-2. その三角形の 3 頂点のクリップ座標・属性・$w$ を取得する。
-3. `dL_d_frame` からこのピクセルの $\partial L/\partial R$, $\partial L/\partial G$, $\partial L/\partial B$（と alpha）を読む。
-4. 第 6 章 6.6.3 の補間の逆伝播で $\partial L/\partial u$, $\partial L/\partial v$ および頂点属性への勾配を計算する。
+1. ピクセル線形インデックスから `(i, j)` を復元し、幾何バッファ (t2) から `tri_id`, `u`, `v` を読む。`tri_id == 0` なら背景のためスキップ。
+2. その三角形の 3 頂点のクリップ座標・属性・$w$ を頂点・三角形バッファ (t0, t1) から取得する。補間された色 A は **フレームバッファ (t3)** の当該ピクセルから読む。
+3. **勾配入力 dL_d_frame (t4)** からこのピクセルの $\partial L/\partial R$, $\partial L/\partial G$, $\partial L/\partial B$（と alpha）を読む。
+4. 第 6 章 6.6.3 の補間の逆伝播で、A と dL_d_frame を用いて $\partial L/\partial u$, $\partial L/\partial v$ および頂点属性への勾配を計算する。
 5. 第 6 章 6.3.2 の式で $\partial L/\partial u$, $\partial L/\partial v$ からスクリーン座標 $(x_k, y_k)$ への勾配を求める。
 6. NDC・クリップ空間への逆伝播（除算の backward、6.6.2）で $\partial L/\partial (x_c, y_c, z_c, w_c)_k$ を求める。
 7. MVP の転置でモデル空間の頂点位置への勾配に変換する。
@@ -195,7 +195,7 @@ add_custom_target(shaders ALL DEPENDS
   ${CMAKE_CURRENT_BINARY_DIR}/shaders/rasterize.cso
   ${CMAKE_CURRENT_BINARY_DIR}/shaders/gradient.cso
 )
-add_dependencies(diff_rasterizer_main shaders)
+add_dependencies(DiffRasterCpp shaders)
 ```
 
 実行時には、実行ファイルのパスから相対で `shaders/*.cso` を探すか、ビルドディレクトリの `shaders/` をカレントにして起動する。

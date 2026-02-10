@@ -57,7 +57,7 @@ project/
 
 ```json
 {
-  "name": "diff-rasterizer",
+  "name": "DiffRasterCpp",
   "version": "0.1.0",
   "description": "Differentiable rasterizer full scratch (Part IX)",
   "dependencies": [
@@ -93,26 +93,26 @@ cmake --build .
 
 ```cmake
 cmake_minimum_required(VERSION 3.16)
-project(diff-rasterizer LANGUAGES CXX)
+project(DiffRasterCpp LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 
 find_package(Eigen3 CONFIG REQUIRED)
 find_package(directx-dxc CONFIG REQUIRED)
 
-add_executable(diff_rasterizer_main
+add_executable(DiffRasterCpp
   src/main.cpp
   src/math_util.cpp
   src/rasterizer_cpu.cpp
   src/rasterizer_d3d12.cpp
 )
-target_include_directories(diff_rasterizer_main PRIVATE ${CMAKE_SOURCE_DIR}/src)
-target_link_libraries(diff_rasterizer_main PRIVATE
+target_include_directories(DiffRasterCpp PRIVATE ${CMAKE_SOURCE_DIR}/src)
+target_link_libraries(DiffRasterCpp PRIVATE
   Eigen3::Eigen
   Microsoft::DirectXShaderCompiler
 )
 # Windows SDK の d3d12.lib, dxgi.lib は MSVC 環境で自動リンクされる場合がある。
-# 明示する場合: target_link_libraries(diff_rasterizer_main PRIVATE d3d12 dxgi)
+# 明示する場合: target_link_libraries(DiffRasterCpp PRIVATE d3d12 dxgi)
 ```
 
 - HLSL のオフラインコンパイル（DXC で .hlsl → .cso）は、`add_custom_command` でビルド時に実行し、生成したバイナリをアプリから読み込む。具体的なコマンド例は第 24 章 24.5 で述べる。
@@ -261,10 +261,10 @@ sequenceDiagram
   Raster->>Raster: 頂点/三角形/定数を UPLOAD に Map して書き込み
   Raster->>Cmd: SetPipelineState(ラスタライズ PSO)
   Raster->>Cmd: SetDescriptorHeaps, SetComputeRootDescriptorTable
-  Raster->>Cmd: Dispatch(ラスタライズ)
+  Raster->>Cmd: Dispatch(ラスタライズ＋補間)
   Raster->>Cmd: リソースバリア(UAV)
-  Raster->>Cmd: SetPipelineState(補間 or 勾配用 PSO)
-  Raster->>Cmd: Dispatch(補間 or 勾配)
+  Raster->>Cmd: SetPipelineState(勾配用 PSO)
+  Raster->>Cmd: Dispatch(勾配)
   Raster->>Cmd: Close
   Raster->>Queue: ExecuteCommandLists
   Raster->>Queue: Signal(フェンス)
@@ -289,7 +289,7 @@ sequenceDiagram
 | 属性補間       | 幾何バッファ、頂点属性         | フレームバッファ（色・UV・法線など）           |
 | 勾配（逆方向） | フレームバッファへの勾配       | 頂点位置・属性への勾配（勾配バッファに蓄積）   |
 
-「ラスタライズ → 幾何バッファ → 補間」の二段階に分ける設計とする（nvdiffrast と同様。第 14 章 14.5、第 17 章参照）。
+「ラスタライズ → 幾何バッファ → 補間」の**論理的な**二段階に分ける設計とする（nvdiffrast と同様。第 14 章 14.5、第 17 章参照）。**GPU 実装では順方向は 1 ディスパッチ**とし、同一コンピュートシェーダー内でラスタライズと属性補間の両方を行う（メモリ帯域・無駄な計算の削減のため。設計上の決定は 22.4.5 参照）。
 
 ### 22.3.5 I/F 定義（モジュール境界と公開 API）
 
@@ -371,7 +371,7 @@ void rasterizer_cpu_backward(
 
 struct RasterizerD3D12;  // 不透明型。デバイス・キュー・PSO・バッファを保持。
 
-// 作成・破棄。device, command_queue は外部で作成して渡すか、内部で作成する設計のどちらでもよい。
+// 作成・破棄。デバイス・コマンドキューは内部で作成する。RasterizerD3D12 が ID3D12Device とコマンドキューを保持し、create 時に初期化する。
 RasterizerD3D12* rasterizer_d3d12_create(int width, int height);
 void             rasterizer_d3d12_destroy(RasterizerD3D12* r);
 
@@ -402,10 +402,10 @@ void rasterizer_d3d12_backward(
 
 #### シェーダー（HLSL）の I/F
 
-- **rasterize.hlsl**: 定数バッファ（MVP、解像度、頂点数・三角形数）、頂点 SRV、三角形 SRV、幾何バッファ UAV、フレームバッファ UAV をバインドする。エントリポイントは `main`（CS の `[numthreads(nx,ny,1)]`）。
-- **gradient.hlsl**: 定数バッファ、頂点 SRV、三角形 SRV、幾何バッファ SRV、フレームバッファ SRV、勾配バッファ UAV をバインドする。勾配は頂点ごとにアトミック加算するか、別パスでリダクションする。
+- **rasterize.hlsl**: 定数バッファ（MVP、解像度、頂点数・三角形数）、頂点 SRV、三角形 SRV、幾何バッファ UAV、フレームバッファ UAV をバインドする。**同一カーネル内で**ラスタライズと属性補間の両方を行い、深度テストに勝ったピクセルについてのみ補間した色をフレームバッファに書く。エントリポイントは `main`（CS の `[numthreads(nx,ny,1)]`）。
+- **gradient.hlsl**: 定数バッファ、頂点 SRV (t0)、三角形 SRV (t1)、幾何バッファ SRV (t2)、**フレームバッファ SRV (t3)**（順方向出力。補間の逆伝播で補間色を参照する）、**勾配入力 dL_d_frame の SRV (t4)**、勾配バッファ UAV (u0) をバインドする。勾配は頂点ごとにアトミック加算するか、別パスでリダクションする。
 
-レジスタ割り当て（b0, t0, t1, u0, u1, u2 等）は 22.4.3 のデスクリプタレイアウトと一致させる。
+レジスタ割り当て（b0, t0～t4, u0 等）は 22.4.3 のデスクリプタレイアウトと一致させる。
 
 ### 22.3.6 データ構造定義
 
@@ -570,22 +570,36 @@ using FrameBuffer    = FramePixel*;     // または std::vector<FramePixel>
 
 **勾配 PSO**:
 
-| スロット | 種類 | 内容             | HLSL register |
-|----------|------|------------------|----------------|
-| 0        | CBV  | 定数バッファ     | b0             |
-| 1        | SRV  | 頂点バッファ     | t0             |
-| 2        | SRV  | 三角形バッファ   | t1             |
-| 3        | SRV  | 幾何バッファ     | t2             |
-| 4        | SRV  | フレームバッファ | t3             |
-| 5        | UAV  | 勾配バッファ     | u0             |
+| スロット | 種類 | 内容                           | HLSL register |
+|----------|------|--------------------------------|---------------|
+| 0        | CBV  | 定数バッファ                   | b0            |
+| 1        | SRV  | 頂点バッファ                   | t0            |
+| 2        | SRV  | 三角形バッファ                 | t1            |
+| 3        | SRV  | 幾何バッファ                   | t2            |
+| 4        | SRV  | フレームバッファ（順方向出力） | t3            |
+| 5        | SRV  | 勾配入力 dL_d_frame            | t4            |
+| 6        | UAV  | 勾配バッファ                   | u0            |
 
-- デスクリプタヒープは **D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV** で 1 本用意し、上記の並びで CBV/SRV/UAV を作成する。ルートシグネチャは「デスクリプタテーブル 1 つ」で、このヒープの先頭オフセットとデスクリプタ数を指定する。
+- 逆伝播では補間の式（第 6 章 6.6.3）で **補間された色 A** と **dL_d_frame（∂L/∂A）** の両方が必要であるため、t3 にフレームバッファ（順方向の出力）、t4 に dL_d_frame を別スロットでバインドする。これにより順方向の出力をそのまま参照でき、式の一貫性と保守性を保つ。
+- デスクリプタヒープは **D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV** で 1 本用意し、ラスタライズ用に CBV×1 + SRV×2 + UAV×2、勾配用に **CBV×1 + SRV×5 + UAV×1** を並べた範囲でデスクリプタを作成する。ルートシグネチャは「デスクリプタテーブル 1 つ」で、各 PSO ごとにこのヒープの先頭オフセットとデスクリプタ数を指定する。
 
 ### 22.4.4 ホストとデバイス間の転送
 
 - **アップロード**: 頂点・三角形・定数を UPLOAD リソースに `Map` で書き、ディスパッチ前に `SetComputeRootDescriptorTable` でデスクリプタを設定する。
 - **読み戻し**: 勾配を CPU で使う場合、DEFAULT の勾配バッファを READBACK リソースに `CopyResource` し、フェンス完了後に `Map` で読む。
 - **同期**: 各フレームでフェンスを Signal し、ホストは Wait してから次のアップロードまたは読み戻しを行う。
+
+### 22.4.5 設計上の決定事項（確定仕様）
+
+以下は Part IX 実装において **確定した設計** であり、実装・検証の際に従う。
+
+| 項目 | 決定内容 | 理由・備考 |
+|------|----------|------------|
+| **プロジェクト名・実行ファイル名** | **DiffRasterCpp**（vcpkg の name、CMake の project 名、add_executable のターゲット名とも一致） | リポジトリ名と揃え、一貫して識別できるようにする。 |
+| **RasterizerD3D12 のデバイス・キュー** | **内部で作成する** | `rasterizer_d3d12_create` 内で ID3D12Device とコマンドキューを生成し、呼び出し側は I/F のみを扱う。 |
+| **順方向の補間の配置（GPU）** | **ラスタライズと同じコンピュートシェーダー内で補間まで行う（1 ディスパッチ）** | メモリ帯域の削減（頂点データの再利用、描画ピクセルだけ補間）、ディスパッチオーバーヘッドの削減、キャッシュの局所性のため。論理的なデータフローは「ラスタライズ → 幾何 → 補間」の二段階のまま。 |
+| **勾配パスでの dL_d_frame とフレームバッファ** | **t3 = フレームバッファ（順方向出力）の SRV、t4 = 勾配入力 dL_d_frame の SRV** | 補間の逆伝播で補間色 A と ∂L/∂A の両方が必要。順方向の出力をそのまま参照することで式の一貫性と保守性を保つ。 |
+| **検証・テストの進め方** | **CPU 実装の完了と数値勾配チェックから開始し、その後 GPU 実装と CPU/GPU 一致・nvdiffrast 比較に進む** | 正しさの基準を CPU と数値微分で固めてから GPU を検証する（第 25 章 25.3.3 参照）。 |
 
 ---
 
