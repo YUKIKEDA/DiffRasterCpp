@@ -17,9 +17,33 @@ namespace diffrast
 {
 
   // ── ヘルパ定数 ──────────────────────────────────────
-  static constexpr float kEpsDegen = 1e-7f; // 退化三角形の判定閾値
+
+  /** 符号付き面積 2A がこの値未満の三角形を退化とみなしスキップする閾値（12.1.1） */
+  static constexpr float kEpsDegen = 1e-7f;
 
   // ── フォワードパス ──────────────────────────────────
+
+  /**
+   * @brief CPU ラスタライザのフォワードパス（実装）
+   *
+   * 頂点を MVP 変換し、三角形をラスタライズしてジオメトリバッファ（重心座標・深度・三角形 ID）
+   * とフレームバッファ（色・アルファ）を書き込む。
+   *
+   * @details
+   * 処理フロー:
+   * 1. 出力バッファをクリア（深度 1.0、tri_id 0）
+   * 2. 全頂点をクリップ空間・スクリーン空間に変換（23.1）
+   * 3. 各三角形について AABB をクリップし、エッジ関数・重心座標・深度テスト・
+   *    パースペクティブ補正補間（23.2–23.3）でピクセルを書き込み
+   *
+   * @param vertices 頂点配列（位置・色・UV・法線）
+   * @param indices 三角形インデックス（3 要素 × 三角形数）
+   * @param model_view_proj_4x4 4×4 モデルビュー射影行列（列優先 16 要素）
+   * @param width フレーム幅（ピクセル）
+   * @param height フレーム高さ（ピクセル）
+   * @param out_geometry 出力用ジオメトリバッファ（size() >= width×height）
+   * @param out_frame 出力用フレームバッファ（size() >= width×height）
+   */
   void rasterizer_cpu_forward(
       std::span<const Vertex> vertices,
       std::span<const uint32_t> indices,
@@ -158,6 +182,31 @@ namespace diffrast
   }
 
   // ── バックワードパス ────────────────────────────────
+
+  /**
+   * @brief CPU ラスタライザのバックワードパス（実装）
+   *
+   * フレームバッファに対する損失勾配 dL_d_frame から、フォワードで使用した
+   * ジオメトリ・フレーム情報を用いて頂点勾配を逆伝播し、vertex_grad に加算する。
+   *
+   * @details
+   * 処理フロー（23.4）:
+   * 1. 頂点のクリップ・スクリーン座標を再計算
+   * 2. 各ピクセルについて tri_id が有効な場合のみ逆伝播
+   * 3. 補間の逆伝播（23.4.2）→ 頂点色・頂点 w への勾配
+   * 4. 重心座標 → スクリーン座標の勾配（23.4.3）
+   * 5. スクリーン → クリップ → モデル空間（MVP^T で 23.4.4–23.4.5）
+   *
+   * @param vertices フォワードで使用した頂点配列
+   * @param indices フォワードで使用した三角形インデックス
+   * @param model_view_proj_4x4 4×4 モデルビュー射影行列（列優先、フォワードと同一）
+   * @param geometry フォワードで出力したジオメトリバッファ
+   * @param frame フォワードで出力したフレームバッファ
+   * @param dL_d_frame 損失のフレームバッファに対する勾配（width×height×4、RGBA）
+   * @param width フレーム幅（ピクセル）
+   * @param height フレーム高さ（ピクセル）
+   * @param vertex_grad 出力用頂点勾配配列（加算されるため呼び出し前にゼロ初期化推奨）
+   */
   void rasterizer_cpu_backward(
       std::span<const Vertex> vertices,
       std::span<const uint32_t> indices,
@@ -333,7 +382,7 @@ namespace diffrast
           //   d(screen_x)/d(clip_w) = -half_w * clip_x / clip_w^2
           const float dL_dcx = dL_dsx * half_w / cw;
           const float dL_dcy = dL_dsy * half_h / cw;
-          const float dL_dcz = 0.f; // 深度は離散判定のみ（シルエット勾配なし）
+          const float dL_dcz = 0.f;                                                                      // 深度は離散判定のみ（シルエット勾配なし）
           const float dL_dcw = dL_dsx * half_w * (-cx / cw2) + dL_dsy * half_h * (-cy / cw2) + dL_dw[k]; // 1/w 補間からの寄与を加算
 
           // クリップ → モデル空間（23.4.5）

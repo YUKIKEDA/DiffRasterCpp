@@ -32,7 +32,15 @@ namespace diffrast
 
   // ── ヘルパ関数 ──────────────────────────────────────
 
-  /** コミット済みバッファリソースを作成する */
+  /**
+   * @brief コミット済みバッファリソースを作成する
+   * @param dev D3D12 デバイス
+   * @param size バッファサイズ（バイト）。0 の場合は 4 に切り上げ（D3D12 制約）
+   * @param heap ヒープ種別（UPLOAD / DEFAULT / READBACK など）
+   * @param flags リソースフラグ（デフォルト NONE、UAV 用は ALLOW_UNORDERED_ACCESS）
+   * @param state 初期リソースステート
+   * @return 作成されたリソース。失敗時は nullptr
+   */
   static ComPtr<ID3D12Resource> createBuffer(
       ID3D12Device *dev, UINT64 size,
       D3D12_HEAP_TYPE heap,
@@ -64,7 +72,13 @@ namespace diffrast
     return res;
   }
 
-  /** リソースステート遷移バリアを発行する */
+  /**
+   * @brief リソースステート遷移バリアを発行する
+   * @param cmd コマンドリスト
+   * @param res 対象リソース
+   * @param cur 現在のステート（呼び出し後に next で上書きされる）
+   * @param next 遷移先ステート。cur と同一の場合は何もしない
+   */
   static void transition(
       ID3D12GraphicsCommandList *cmd,
       ID3D12Resource *res,
@@ -83,7 +97,11 @@ namespace diffrast
     cur = next;
   }
 
-  /** UAV バリア（同一リソースへの読み書き同期） */
+  /**
+   * @brief UAV バリアを発行する（同一リソースへの読み書き同期）
+   * @param cmd コマンドリスト
+   * @param res 対象 UAV リソース
+   */
   static void uavBarrier(ID3D12GraphicsCommandList *cmd, ID3D12Resource *res)
   {
     D3D12_RESOURCE_BARRIER b = {};
@@ -92,7 +110,11 @@ namespace diffrast
     cmd->ResourceBarrier(1, &b);
   }
 
-  /** バイナリファイルを全部読む */
+  /**
+   * @brief バイナリファイルを先頭から末尾まで読み込む
+   * @param path ファイルパス
+   * @return 読み込んだバイト列。開けない場合や空ファイルは空ベクトル
+   */
   static std::vector<uint8_t> readBinaryFile(const std::string &path)
   {
     std::ifstream f(path, std::ios::binary | std::ios::ate);
@@ -107,7 +129,11 @@ namespace diffrast
     return data;
   }
 
-  /** CSO ファイルを複数候補パスから検索して読み込む */
+  /**
+   * @brief CSO シェーダーファイルを複数候補パスから検索して読み込む
+   * @param name ファイル名（例: "rasterize.cso"）。shaders/ からの相対パスで検索
+   * @return 読み込んだバイト列。見つからない場合は空ベクトル
+   */
   static std::vector<uint8_t> loadCSO(const char *name)
   {
     const std::string paths[] = {
@@ -124,7 +150,13 @@ namespace diffrast
     return {};
   }
 
-  /** ルートシグネチャを作成するヘルパ */
+  /**
+   * @brief デスクリプタテーブル 1 つのルートシグネチャを作成する
+   * @param dev D3D12 デバイス
+   * @param ranges デスクリプタレンジ配列（CBV/SRV/UAV）
+   * @param numRanges レンジ数
+   * @return 作成されたルートシグネチャ。失敗時は nullptr
+   */
   static ComPtr<ID3D12RootSignature> createRootSig(
       ID3D12Device *dev,
       const D3D12_DESCRIPTOR_RANGE *ranges,
@@ -154,15 +186,20 @@ namespace diffrast
     return rs;
   }
 
-  // ── 定数バッファレイアウト（HLSL cbuffer Constants と一致） ──
+  /**
+   * @brief 定数バッファレイアウト（HLSL cbuffer Constants と一致）
+   *
+   * 256 バイトアラインで HLSL の 1 スロットに渡す。オフセットは
+   * mvp 0, res_x 64, res_y 68, num_verts 72, num_tris 76。
+   */
   struct alignas(256) GpuConstants
   {
-    float mvp[16];      // offset 0:  float4x4
-    uint32_t res_x;     // offset 64: resolution.x
-    uint32_t res_y;     // offset 68: resolution.y
-    uint32_t num_verts; // offset 72: num_vertices
-    uint32_t num_tris;  // offset 76: num_triangles
-    uint8_t _pad[176];  // 80 → 256 バイトにパディング
+    float mvp[16];      //< offset 0:  float4x4
+    uint32_t res_x;     //< offset 64: resolution.x
+    uint32_t res_y;     //< offset 68: resolution.y
+    uint32_t num_verts; //< offset 72: num_vertices
+    uint32_t num_tris;  //< offset 76: num_triangles
+    uint8_t _pad[176];  //< 80 → 256 バイトにパディング
   };
   static_assert(sizeof(GpuConstants) == 256);
 
@@ -182,9 +219,21 @@ namespace diffrast
   //   10: SRV t3  (frame, read-only)
   //   11: SRV t4  (dL_d_frame)
   //   12: UAV u0  (vertex_grad_int)
+
+  /**
+   * @brief デスクリプタヒープの総スロット数
+   *
+   * ラスタライズパス: 0–5 (CBV b0, SRV t0–t1, UAV u0–u2)。
+   * 勾配パス: 6–12 (CBV b0, SRV t0–t4, UAV u0)。
+   */
   static constexpr UINT kDescTotal = 13;
 
-  // ── D3D12 ラスタライザの内部状態 ───────────────────
+  /**
+   * @brief D3D12 ラスタライザの内部状態（デバイス・キュー・PSO・バッファ群）
+   *
+   * 作成は rasterizer_d3d12_create、操作は forward/backward から行う。
+   * 破棄は RasterizerD3D12Deleter により .cpp 内で行う。
+   */
   struct RasterizerD3D12
   {
     int width = 0;
@@ -252,19 +301,27 @@ namespace diffrast
     ~RasterizerD3D12();
   };
 
-  /** D3D12 リソースを解放する。ComPtr が自動 Release を行う。 */
+  /**
+   * @brief D3D12 リソースを解放する
+   *
+   * フェンスイベントハンドルを CloseHandle。ComPtr メンバは自動 Release。
+   */
   RasterizerD3D12::~RasterizerD3D12()
   {
     if (fenceEvent)
       CloseHandle(fenceEvent);
   }
 
+  /** @brief 不完全型の unique_ptr 用。実体は .cpp で delete する */
   void RasterizerD3D12Deleter::operator()(RasterizerD3D12 *p) const
   {
     delete p;
   }
 
-  /** GPU の全コマンド完了を待機する */
+  /**
+   * @brief GPU の全コマンド完了を待機する
+   * @param r ラスタライザ（フェンスとイベントを使用）
+   */
   static void waitForGpu(RasterizerD3D12 &r)
   {
     r.fenceValue++;
@@ -276,7 +333,13 @@ namespace diffrast
     }
   }
 
-  // ── デスクリプタ作成 ────────────────────────────────
+  /**
+   * @brief ラスタライズ・勾配パス用のデスクリプタをヒープに作成する
+   * @param r ラスタライザ（srvUavHeap と各バッファを使用）
+   * @param numVerts 頂点数（SRV/UAV の要素数に使用）
+   * @param numIndices インデックス数（SRV の要素数に使用）
+   * @param numPixels ピクセル数（ジオメトリ・フレーム・深度バッファの要素数）
+   */
   static void setupDescriptors(
       RasterizerD3D12 &r,
       uint32_t numVerts, uint32_t numIndices, uint32_t numPixels)
@@ -415,7 +478,18 @@ namespace diffrast
     }
   }
 
-  // ── バッファ確保 ────────────────────────────────────
+  /**
+   * @brief 頂点・インデックス・ピクセル数に応じて GPU バッファを確保する
+   *
+   * 既に同じサイズで確保済みの場合は何もしない。変更時は Upload/Default/Readback
+   * およびクリア用バッファを再作成し、setupDescriptors を呼ぶ。
+   *
+   * @param r ラスタライザ
+   * @param numVerts 頂点数
+   * @param numIndices インデックス数
+   * @param numPixels ピクセル数（width×height）
+   * @return 成功時 true。デバイスエラー時 false
+   */
   static bool ensureBuffers(
       RasterizerD3D12 &r,
       uint32_t numVerts, uint32_t numIndices, uint32_t numPixels)
@@ -550,6 +624,18 @@ namespace diffrast
   }
 
   // ── rasterizer_d3d12_create ─────────────────────────
+
+  /**
+   * @brief D3D12 ラスタライザを生成する（実装）
+   *
+   * DXGI でアダプタを列挙し、D3D12 デバイス・コマンドキュー・フェンスを構築。
+   * rasterize.cso / gradient.cso を読み、ルートシグネチャ・PSO・デスクリプタヒープを作成する。
+   * シェーダーが見つからない場合は gpuReady が false のまま返す（forward/backward は no-op）。
+   *
+   * @param width フレーム幅（ピクセル）
+   * @param height フレーム高さ（ピクセル）
+   * @return 所有権を持つ unique_ptr。不要になったらスコープを抜けるか reset する
+   */
   RasterizerD3D12UniquePtr rasterizer_d3d12_create(int width, int height)
   {
     auto r = RasterizerD3D12UniquePtr(new RasterizerD3D12());
@@ -708,6 +794,25 @@ namespace diffrast
   }
 
   // ── rasterizer_d3d12_forward ────────────────────────
+
+  /**
+   * @brief D3D12 ラスタライザのフォワードパス（実装）
+   *
+   * 頂点・インデックス・MVP を GPU にアップロードし、ラスタライズ用コンピュートシェーダー
+   * （rasterize.hlsl）をディスパッチ。ジオメトリ・フレームバッファを Readback して
+   * out_geometry / out_frame にコピーする。
+   *
+   * @details
+   * 処理フロー: バッファ確保 → Upload 書き込み → クリアコピー → UAV 遷移 →
+   * ディスパッチ（三角形並列）→ UAV バリア → Readback コピー → CPU へ Map で読み戻し
+   *
+   * @param r ラスタライザ（create で得た参照）
+   * @param vertices 頂点配列
+   * @param indices 三角形インデックス（3 要素 × 三角形数）
+   * @param model_view_proj_4x4 4×4 モデルビュー射影行列（列優先 16 要素）
+   * @param out_geometry 出力用ジオメトリバッファ（size() >= width×height）
+   * @param out_frame 出力用フレームバッファ（size() >= width×height）
+   */
   void rasterizer_d3d12_forward(
       RasterizerD3D12 &r,
       std::span<const Vertex> vertices,
@@ -833,6 +938,23 @@ namespace diffrast
   }
 
   // ── rasterizer_d3d12_backward ───────────────────────
+
+  /**
+   * @brief D3D12 ラスタライザのバックワードパス（実装）
+   *
+   * 直前に forward で使用したジオメトリ・フレーム・頂点情報を前提に、
+   * dL_d_frame を GPU へアップロードし、勾配用コンピュートシェーダー（gradient.hlsl）
+   * をディスパッチ。整数エンコードされた頂点勾配を Readback し、float にスケールして
+   * vertex_grad に書き込む。
+   *
+   * @details
+   * 処理フロー: dL_d_frame Upload → gradInt クリア → geometry/frame を SRV に遷移 →
+   * ディスパッチ（ピクセル並列 8×8）→ Readback → int→float デコード（kInvScale）
+   *
+   * @param r ラスタライザ（forward 実行済みであること）
+   * @param dL_d_frame 損失のフレームバッファに対する勾配（width×height×4、RGBA）
+   * @param vertex_grad 出力用頂点勾配配列（加算ではなく上書き。呼び出し前にゼロ初期化推奨）
+   */
   void rasterizer_d3d12_backward(
       RasterizerD3D12 &r,
       std::span<const float> dL_d_frame,
@@ -932,9 +1054,17 @@ namespace diffrast
 #include <cstring>
 #include <memory>
 
+/**
+ * @addtogroup StubNonWindows
+ * @brief 非 Windows 環境用スタブ実装（D3D12 未使用時）
+ *
+ * rasterizer_d3d12_create は空のラスタライザを返し、forward/backward は何もしない。
+ */
+
 namespace diffrast
 {
 
+  /** @brief 非 Windows 用の最小 RasterizerD3D12（D3D12 リソースなし） */
   struct RasterizerD3D12
   {
     int width = 0;
@@ -944,6 +1074,7 @@ namespace diffrast
 
   void RasterizerD3D12Deleter::operator()(RasterizerD3D12 *p) const { delete p; }
 
+  /** @brief スタブ: 空のラスタライザを返す（GPU は使用しない） */
   RasterizerD3D12UniquePtr rasterizer_d3d12_create(int width, int height)
   {
     auto r = RasterizerD3D12UniquePtr(new RasterizerD3D12());
@@ -952,6 +1083,7 @@ namespace diffrast
     return r;
   }
 
+  /** @brief スタブ: 何も行わない */
   void rasterizer_d3d12_forward(
       RasterizerD3D12 & /*r*/,
       std::span<const Vertex> /*vertices*/,
@@ -962,6 +1094,7 @@ namespace diffrast
   {
   }
 
+  /** @brief スタブ: 何も行わない */
   void rasterizer_d3d12_backward(
       RasterizerD3D12 & /*r*/,
       std::span<const float> /*dL_d_frame*/,
