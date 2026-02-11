@@ -27,4 +27,6 @@ if(WIN32)
   target_link_libraries(DiffRasterCppTests PRIVATE d3d12 dxgi)
 endif()
 
-add_test(NAME DiffRasterCppTests COMMAND DiffRasterCppTests)
+# 各 TEST/TEST_F を CTest に登録し、テストエクスプローラーで個別に表示・実行できるようにする
+include(GoogleTest)
+gtest_discover_tests(DiffRasterCppTests)

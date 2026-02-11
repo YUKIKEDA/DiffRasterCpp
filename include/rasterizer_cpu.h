@@ -42,9 +42,11 @@ namespace diffrast
    *
    * フレームバッファに対する損失勾配 dL_d_frame から、フォワードで使用した
    * ジオメトリ・フレーム情報を用いて頂点勾配を逆伝播し、vertex_grad に書き込む。
+   * 逆伝播にはスクリーン座標→クリップ空間→モデル空間の変換が必要なため MVP を受け取る。
    *
    * @param vertices フォワードで使用した頂点配列
    * @param indices フォワードで使用した三角形インデックス
+   * @param model_view_proj_4x4 4×4 モデルビュー射影行列（列優先 16 要素、フォワードと同一のもの）
    * @param geometry フォワードで出力したジオメトリバッファ
    * @param frame フォワードで出力したフレームバッファ
    * @param dL_d_frame 損失のフレームバッファ各ピクセルに対する勾配（size() == width×height×4、RGBA）
@@ -55,6 +57,7 @@ namespace diffrast
   void rasterizer_cpu_backward(
       std::span<const Vertex> vertices,
       std::span<const uint32_t> indices,
+      std::span<const float, 16> model_view_proj_4x4,
       std::span<const GeometryPixel> geometry,
       std::span<const FramePixel> frame,
       std::span<const float> dL_d_frame,

@@ -108,7 +108,7 @@ TEST(CpuGpuMatch, T_match_004_VertexGrad_Minimal)
 
   std::vector<float> dL_d_frame(n_pixels * 4, 1.f);
   std::vector<VertexGrad> grad_cpu(vertices.size(), VertexGrad{});
-  rasterizer_cpu_backward(vertices, indices, geom_cpu, frame_cpu, dL_d_frame, kMatchWidth, kMatchHeight, grad_cpu);
+  rasterizer_cpu_backward(vertices, indices, identity_mvp(), geom_cpu, frame_cpu, dL_d_frame, kMatchWidth, kMatchHeight, grad_cpu);
 
   auto r = rasterizer_d3d12_create(kMatchWidth, kMatchHeight);
   ASSERT_NE(r, nullptr);

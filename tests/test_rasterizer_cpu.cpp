@@ -77,7 +77,7 @@ TEST(RasterizerCpu, Backward_NonZeroGradient)
 
   std::vector<float> dL_d_frame(n_pixels * 4, 1.f);
   std::vector<VertexGrad> vertex_grad(vertices.size(), VertexGrad{});
-  rasterizer_cpu_backward(vertices, indices, geometry, frame, dL_d_frame, width, height, vertex_grad);
+  rasterizer_cpu_backward(vertices, indices, mvp, geometry, frame, dL_d_frame, width, height, vertex_grad);
 
   bool any_nonzero = false;
   for (const auto &g : vertex_grad)
