@@ -143,4 +143,46 @@ namespace diffrast_test
 
     indices = {0, 1, 2, 3, 4, 5};
   }
+
+  /** grid: (n+1)^2 頂点、2*n^2 三角形の格子メッシュ（gen_nvdiffrast_data.py::make_grid と同一） */
+  inline void make_grid(std::vector<Vertex> &vertices, std::vector<uint32_t> &indices, int n = 4)
+  {
+    vertices.clear();
+    indices.clear();
+    for (int j = 0; j <= n; ++j)
+    {
+      for (int i = 0; i <= n; ++i)
+      {
+        Vertex v{};
+        v.position[0] = static_cast<float>(i) / static_cast<float>(n) * 1.4f - 0.7f;
+        v.position[1] = static_cast<float>(j) / static_cast<float>(n) * 1.4f - 0.7f;
+        v.position[2] = 0.5f;
+        v.color[0] = static_cast<float>(i) / static_cast<float>(n);
+        v.color[1] = static_cast<float>(j) / static_cast<float>(n);
+        v.color[2] = 0.5f;
+        v.uv[0] = static_cast<float>(i) / static_cast<float>(n);
+        v.uv[1] = static_cast<float>(j) / static_cast<float>(n);
+        v.normal[0] = 0.f;
+        v.normal[1] = 0.f;
+        v.normal[2] = 1.f;
+        vertices.push_back(v);
+      }
+    }
+    for (int j = 0; j < n; ++j)
+    {
+      for (int i = 0; i < n; ++i)
+      {
+        auto v0 = static_cast<uint32_t>(j * (n + 1) + i);
+        uint32_t v1 = v0 + 1;
+        uint32_t v2 = v0 + static_cast<uint32_t>(n + 1);
+        uint32_t v3 = v2 + 1;
+        indices.push_back(v0);
+        indices.push_back(v1);
+        indices.push_back(v2);
+        indices.push_back(v1);
+        indices.push_back(v3);
+        indices.push_back(v2);
+      }
+    }
+  }
 }

@@ -10,6 +10,7 @@ add_executable(DiffRasterCppTests
   test_cpu_gpu_match.cpp
   test_gradient_check.cpp
   test_edge_cases.cpp
+  test_nvdiffrast_compare.cpp
 )
 target_include_directories(DiffRasterCppTests PRIVATE
   ${CMAKE_SOURCE_DIR}/include
@@ -19,6 +20,10 @@ target_link_libraries(DiffRasterCppTests PRIVATE
   DiffRasterCppLib
   Eigen3::Eigen
   GTest::gtest_main
+)
+# PROJECT_SOURCE_DIR をコンパイル定義で渡す（test_nvdiffrast_compare.cpp のバイナリ出力パス用）
+target_compile_definitions(DiffRasterCppTests PRIVATE
+  PROJECT_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
 )
 if(MSVC)
   target_compile_options(DiffRasterCppTests PRIVATE /utf-8 /EHsc)

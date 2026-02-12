@@ -1,0 +1,7 @@
+height=32
+width=32
+num_vertices=25
+num_triangles=32
+loss_value=726.0000000000
+visible_pixels=484
+grad_pos_l2_norm=115.2118453979
