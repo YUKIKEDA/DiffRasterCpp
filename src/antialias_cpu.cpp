@@ -23,7 +23,7 @@
  *         t は f_p と f_q の両方に依存するため、α_p = 0 でも f_p を通じて
  *         α_q への勾配が流れる（交差パラメータの結合効果）。
  */
-#include "antialias.h"
+#include "antialias_cpu.h"
 #include "math_util.h"
 
 #include <algorithm>

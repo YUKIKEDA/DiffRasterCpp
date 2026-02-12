@@ -11,7 +11,8 @@ add_executable(DiffRasterCppTests
   test_gradient_check.cpp
   test_edge_cases.cpp
   test_nvdiffrast_compare.cpp
-  test_antialias.cpp
+  test_antialias_cpu.cpp
+  test_antialias_d3d12.cpp
 )
 target_include_directories(DiffRasterCppTests PRIVATE
   ${CMAKE_SOURCE_DIR}/include

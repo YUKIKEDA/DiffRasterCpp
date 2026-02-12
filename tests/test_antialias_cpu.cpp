@@ -1,16 +1,17 @@
 /**
- * @file test_antialias.cpp
- * @brief シルエット勾配（アンチエイリアシング）のテスト
+ * @file test_antialias_cpu.cpp
+ * @brief シルエット勾配（アンチエイリアシング）の CPU テスト
  *
  * antialias_cpu_forward / backward の正確性を検証する。
  *   T-aa-001: フォワード — 内部ピクセルは変化しないこと
  *   T-aa-002: フォワード — シルエット境界ピクセルにブレンドが適用されること
  *   T-aa-003: バックワード — 数値勾配との一致（位置への勾配）
  *   T-aa-004: バックワード — 内部勾配 + シルエット勾配の統合フロー
+ *   T-aa-005: 空入力でクラッシュしないこと
  */
 #include <gtest/gtest.h>
 
-#include "antialias.h"
+#include "antialias_cpu.h"
 #include "rasterizer_cpu.h"
 #include "test_common.h"
 #include "test_data.h"
