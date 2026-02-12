@@ -11,6 +11,7 @@ add_library(DiffRasterCppLib STATIC
   src/math_util.cpp
   src/rasterizer_cpu.cpp
   src/rasterizer_d3d12.cpp
+  src/antialias_cpu.cpp
 )
 target_include_directories(DiffRasterCppLib PUBLIC ${CMAKE_SOURCE_DIR}/include)
 target_link_libraries(DiffRasterCppLib PUBLIC Eigen3::Eigen)
