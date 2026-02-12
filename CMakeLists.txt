@@ -13,6 +13,7 @@ add_library(DiffRasterCppLib STATIC
   src/rasterizer_d3d12.cpp
   src/antialias_cpu.cpp
   src/antialias_d3d12.cpp
+  src/pipeline_d3d12.cpp
 )
 target_include_directories(DiffRasterCppLib PUBLIC ${CMAKE_SOURCE_DIR}/include)
 target_link_libraries(DiffRasterCppLib PUBLIC Eigen3::Eigen)
@@ -71,14 +72,31 @@ if(DXC_EXE)
     DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/shaders/antialias_bwd.hlsl
     COMMENT "Compiling antialias_bwd.hlsl"
   )
+  add_custom_command(
+    OUTPUT ${SHADER_OUT_DIR}/aa_merge_fwd.cso
+    COMMAND ${DXC_EXE} -T cs_6_0 -E main -Fo ${SHADER_OUT_DIR}/aa_merge_fwd.cso ${CMAKE_CURRENT_SOURCE_DIR}/shaders/aa_merge_fwd.hlsl
+    DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/shaders/aa_merge_fwd.hlsl
+    COMMENT "Compiling aa_merge_fwd.hlsl"
+  )
+  add_custom_command(
+    OUTPUT ${SHADER_OUT_DIR}/aa_merge_bwd.cso
+    COMMAND ${DXC_EXE} -T cs_6_0 -E main -Fo ${SHADER_OUT_DIR}/aa_merge_bwd.cso ${CMAKE_CURRENT_SOURCE_DIR}/shaders/aa_merge_bwd.hlsl
+    DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/shaders/aa_merge_bwd.hlsl
+    COMMENT "Compiling aa_merge_bwd.hlsl"
+  )
   add_custom_target(shaders ALL DEPENDS
     ${SHADER_OUT_DIR}/rasterize.cso
     ${SHADER_OUT_DIR}/gradient.cso
     ${SHADER_OUT_DIR}/antialias_fwd.cso
     ${SHADER_OUT_DIR}/antialias_bwd.cso
+    ${SHADER_OUT_DIR}/aa_merge_fwd.cso
+    ${SHADER_OUT_DIR}/aa_merge_bwd.cso
   )
   add_dependencies(DiffRasterCpp shaders)
   if(TARGET DiffRasterCppTests)
     add_dependencies(DiffRasterCppTests shaders)
+  endif()
+  if(TARGET DiffRasterCppBench)
+    add_dependencies(DiffRasterCppBench shaders)
   endif()
 endif()

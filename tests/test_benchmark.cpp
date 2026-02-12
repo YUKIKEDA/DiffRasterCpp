@@ -31,6 +31,7 @@
 
 #if defined(_WIN32) || defined(_WIN64)
 #include "antialias_d3d12.h"
+#include "pipeline_d3d12.h"
 #include "rasterizer_d3d12.h"
 #endif
 
@@ -206,6 +207,64 @@ static TimingResult benchmark_gpu(
   return r;
 }
 
+// ── Pipeline ベンチマーク ──
+
+static TimingResult benchmark_pipeline(
+    std::vector<Vertex> &verts,
+    std::vector<uint32_t> &indices,
+    int W, int H, int warmup, int iters)
+{
+  const size_t n = static_cast<size_t>(W) * H;
+  const auto mvp = identity_mvp();
+
+  auto pl = pipeline_d3d12_create(W, H);
+  if (!pl)
+    return {-1, -1, -1};
+
+  std::vector<FramePixel> aa_frame(n);
+  std::vector<float> dL_d_aa(n * 4, 0.f);
+  std::vector<VertexGrad> vg(verts.size(), VertexGrad{});
+
+  for (size_t i = 0; i < n; ++i)
+  {
+    dL_d_aa[4 * i + 0] = 1.f;
+    dL_d_aa[4 * i + 1] = 1.f;
+    dL_d_aa[4 * i + 2] = 1.f;
+  }
+
+  // ウォームアップ
+  for (int i = 0; i < warmup; ++i)
+  {
+    pipeline_d3d12_forward(*pl, verts, indices, mvp, aa_frame);
+    std::memset(vg.data(), 0, vg.size() * sizeof(VertexGrad));
+    pipeline_d3d12_backward(*pl, dL_d_aa, vg);
+  }
+
+  // 計測
+  double fwd_sum = 0, bwd_sum = 0;
+
+  for (int i = 0; i < iters; ++i)
+  {
+    auto t0 = Clock::now();
+    pipeline_d3d12_forward(*pl, verts, indices, mvp, aa_frame);
+    auto t1 = Clock::now();
+
+    std::memset(vg.data(), 0, vg.size() * sizeof(VertexGrad));
+    auto t2 = Clock::now();
+    pipeline_d3d12_backward(*pl, dL_d_aa, vg);
+    auto t3 = Clock::now();
+
+    fwd_sum += Ms(t1 - t0).count();
+    bwd_sum += Ms(t3 - t2).count();
+  }
+
+  TimingResult r;
+  r.fwd_ms = fwd_sum / iters;
+  r.bwd_ms = bwd_sum / iters;
+  r.total_ms = r.fwd_ms + r.bwd_ms;
+  return r;
+}
+
 #endif
 
 // ── nvdiffrast タイミング読み込み ──
@@ -309,7 +368,7 @@ TEST(Benchmark, RasterizerAndAntialias)
                              cfg.warmup, cfg.iters);
     print_row("CPU", cpu.fwd_ms, cpu.bwd_ms, cpu.total_ms);
 
-    // GPU
+    // GPU (individual modules)
 #if defined(_WIN32) || defined(_WIN64)
     auto gpu = benchmark_gpu(verts, indices, cfg.width, cfg.height,
                              cfg.warmup, cfg.iters);
@@ -317,6 +376,14 @@ TEST(Benchmark, RasterizerAndAntialias)
       print_row("D3D12", gpu.fwd_ms, gpu.bwd_ms, gpu.total_ms, cpu.total_ms);
     else
       std::printf("  %-10s | (GPU not available)\n", "D3D12");
+
+    // GPU (pipeline - no CPU-GPU roundtrips)
+    auto pl = benchmark_pipeline(verts, indices, cfg.width, cfg.height,
+                                 cfg.warmup, cfg.iters);
+    if (pl.total_ms >= 0)
+      print_row("Pipeline", pl.fwd_ms, pl.bwd_ms, pl.total_ms, cpu.total_ms);
+    else
+      std::printf("  %-10s | (GPU not available)\n", "Pipeline");
 #endif
 
     // nvdiffrast
