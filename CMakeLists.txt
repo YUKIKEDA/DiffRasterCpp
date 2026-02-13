@@ -14,6 +14,7 @@ add_library(DiffRasterCppLib STATIC
   src/antialias_cpu.cpp
   src/antialias_d3d12.cpp
   src/pipeline_d3d12.cpp
+  src/optim_d3d12.cpp
 )
 target_include_directories(DiffRasterCppLib PUBLIC ${CMAKE_SOURCE_DIR}/include)
 target_link_libraries(DiffRasterCppLib PUBLIC Eigen3::Eigen)
@@ -84,6 +85,18 @@ if(DXC_EXE)
     DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/shaders/aa_merge_bwd.hlsl
     COMMENT "Compiling aa_merge_bwd.hlsl"
   )
+  add_custom_command(
+    OUTPUT ${SHADER_OUT_DIR}/loss_mse.cso
+    COMMAND ${DXC_EXE} -T cs_6_0 -E main -Fo ${SHADER_OUT_DIR}/loss_mse.cso ${CMAKE_CURRENT_SOURCE_DIR}/shaders/loss_mse.hlsl
+    DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/shaders/loss_mse.hlsl
+    COMMENT "Compiling loss_mse.hlsl"
+  )
+  add_custom_command(
+    OUTPUT ${SHADER_OUT_DIR}/vertex_update.cso
+    COMMAND ${DXC_EXE} -T cs_6_0 -E main -Fo ${SHADER_OUT_DIR}/vertex_update.cso ${CMAKE_CURRENT_SOURCE_DIR}/shaders/vertex_update.hlsl
+    DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/shaders/vertex_update.hlsl
+    COMMENT "Compiling vertex_update.hlsl"
+  )
   add_custom_target(shaders ALL DEPENDS
     ${SHADER_OUT_DIR}/rasterize.cso
     ${SHADER_OUT_DIR}/gradient.cso
@@ -91,6 +104,8 @@ if(DXC_EXE)
     ${SHADER_OUT_DIR}/antialias_bwd.cso
     ${SHADER_OUT_DIR}/aa_merge_fwd.cso
     ${SHADER_OUT_DIR}/aa_merge_bwd.cso
+    ${SHADER_OUT_DIR}/loss_mse.cso
+    ${SHADER_OUT_DIR}/vertex_update.cso
   )
   add_dependencies(DiffRasterCpp shaders)
   if(TARGET DiffRasterCppTests)

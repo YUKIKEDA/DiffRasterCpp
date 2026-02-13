@@ -31,6 +31,7 @@
 
 #if defined(_WIN32) || defined(_WIN64)
 #include "antialias_d3d12.h"
+#include "optim_d3d12.h"
 #include "pipeline_d3d12.h"
 #include "rasterizer_d3d12.h"
 #endif
@@ -70,8 +71,8 @@ using Ms = std::chrono::duration<double, std::milli>;
 
 struct TimingResult
 {
-  double fwd_ms;   // Forward 合計 (rasterize + antialias)
-  double bwd_ms;   // Backward 合計 (antialias_bwd + rasterize_bwd)
+  double fwd_ms; // Forward 合計 (rasterize + antialias)
+  double bwd_ms; // Backward 合計 (antialias_bwd + rasterize_bwd)
   double total_ms;
 };
 
@@ -265,6 +266,48 @@ static TimingResult benchmark_pipeline(
   return r;
 }
 
+// ── OptimLoop ベンチマーク ──
+
+static double benchmark_optim_loop(
+    std::vector<Vertex> &verts,
+    std::vector<uint32_t> &indices,
+    int W, int H, int warmup, int iters,
+    float lr = 0.001f, int iters_per_run = 10)
+{
+  const size_t n = static_cast<size_t>(W) * H;
+  const auto mvp = identity_mvp();
+
+  auto opt = optim_d3d12_create(W, H);
+  if (!opt)
+    return -1.0;
+
+  // ターゲット: オール黒 (MSE は sum(pixel^2)/N に等しい)
+  std::vector<float> target(n * 4, 0.f);
+
+  optim_d3d12_set_scene(*opt, verts, indices, mvp);
+  optim_d3d12_set_target(*opt, target);
+
+  // ウォームアップ
+  for (int i = 0; i < warmup; ++i)
+    optim_d3d12_run(*opt, iters_per_run, lr);
+
+  // 頂点を再初期化（ウォームアップで位置が変わっている）
+  optim_d3d12_set_scene(*opt, verts, indices, mvp);
+
+  // 計測
+  double total_ms = 0;
+  for (int i = 0; i < iters; ++i)
+  {
+    auto t0 = Clock::now();
+    optim_d3d12_run(*opt, iters_per_run, lr);
+    auto t1 = Clock::now();
+    total_ms += Ms(t1 - t0).count();
+  }
+
+  // 1 反復あたりの時間を返す
+  return total_ms / (static_cast<double>(iters) * iters_per_run);
+}
+
 #endif
 
 // ── nvdiffrast タイミング読み込み ──
@@ -317,6 +360,28 @@ static std::map<ConfigKey, NvdiffrastTiming> load_nvdiffrast_timings()
   return result;
 }
 
+/// nvdiffrast 最適化ループタイミング (per-iteration ms)
+static std::map<ConfigKey, double> load_nvdiffrast_optim_timings()
+{
+  std::map<ConfigKey, double> result;
+  auto path = fs::path(PROJECT_SOURCE_DIR) / "tests" / "data" / "benchmark" / "nvdiffrast_optim_timing.txt";
+  std::ifstream ifs(path);
+  if (!ifs)
+    return result;
+
+  std::string line;
+  while (std::getline(ifs, line))
+  {
+    if (line.empty() || line[0] == '#')
+      continue;
+    int gn, w, h;
+    double per_iter;
+    if (std::sscanf(line.c_str(), "%d %d %d %lf", &gn, &w, &h, &per_iter) == 4)
+      result[{gn, w, h}] = per_iter;
+  }
+  return result;
+}
+
 // ── 表示ヘルパ ──
 
 static void print_row(const char *impl, double fwd, double bwd, double total,
@@ -334,6 +399,7 @@ TEST(Benchmark, RasterizerAndAntialias)
 {
   auto configs = make_configs();
   auto nv_timings = load_nvdiffrast_timings();
+  auto nv_optim = load_nvdiffrast_optim_timings();
   bool has_nv = !nv_timings.empty();
 
   std::printf("\n");
@@ -384,6 +450,19 @@ TEST(Benchmark, RasterizerAndAntialias)
       print_row("Pipeline", pl.fwd_ms, pl.bwd_ms, pl.total_ms, cpu.total_ms);
     else
       std::printf("  %-10s | (GPU not available)\n", "Pipeline");
+
+    // GPU (full optimization loop - all on GPU)
+    {
+      double per_iter = benchmark_optim_loop(verts, indices, cfg.width, cfg.height,
+                                             cfg.warmup, cfg.iters);
+      if (per_iter >= 0)
+        std::printf("  %-10s | %10s %10s %10.1f", "OptimLoop", "-", "-", per_iter);
+      else
+        std::printf("  %-10s | (GPU not available)", "OptimLoop");
+      if (per_iter > 0 && cpu.total_ms > 0)
+        std::printf("  (%.1fx vs CPU)", cpu.total_ms / per_iter);
+      std::printf("\n");
+    }
 #endif
 
     // nvdiffrast
@@ -393,6 +472,17 @@ TEST(Benchmark, RasterizerAndAntialias)
     {
       auto &nv = it->second;
       print_row("nvdiffrast", nv.fwd_ms, nv.bwd_ms, nv.total_ms, cpu.total_ms);
+    }
+
+    // nvdiffrast optim loop
+    auto oit = nv_optim.find(key);
+    if (oit != nv_optim.end())
+    {
+      double pi = oit->second;
+      std::printf("  %-10s | %10s %10s %10.1f", "nv-optim", "-", "-", pi);
+      if (cpu.total_ms > 0 && pi > 0)
+        std::printf("  (%.1fx vs CPU)", cpu.total_ms / pi);
+      std::printf("\n");
     }
   }
 
